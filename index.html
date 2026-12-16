@@ -18,7 +18,34 @@ button,input,select,textarea{font:inherit;color:inherit}
 .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:var(--bg);border-bottom:1px solid var(--line)}
 .topbar h1{font-size:17px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #syncBadge,#aiBadge{font-size:12px;color:var(--muted);cursor:pointer;white-space:nowrap}
-#aiBadge.err{color:var(--warn)}
+#aiBadge.err{color:var(--hard);font-weight:600}
+:root{--ai-done:#2f7d4f;--ai-done-bg:#dff1e3;--ai-todo:#c27a12;--ai-todo-bg:#fdecc8}
+@media (prefers-color-scheme:dark){:root{--ai-done:#6cc08a;--ai-done-bg:#1f3a2a;--ai-todo:#e0b05a;--ai-todo-bg:#3d3015}}
+.item.ai-done{border-left:4px solid var(--ai-done);padding-left:10px}
+.item.ai-todo{border-left:4px solid var(--ai-todo);padding-left:10px}
+.aitag{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;margin-left:6px;vertical-align:2px}
+.item-sub .aitag{margin:2px 6px 0 0}
+.aitag.done{background:var(--ai-done-bg);color:var(--ai-done)}
+.aitag.todo{background:var(--ai-todo-bg);color:var(--ai-todo)}
+mark.hl.ai-done{background:var(--ai-done-bg);box-shadow:inset 0 -2px 0 var(--ai-done)}
+mark.hl.ai-todo{background:var(--ai-todo-bg);box-shadow:inset 0 -2px 0 var(--ai-todo)}
+mark.hl.other.ai-done,mark.hl.other.ai-todo{background:none;box-shadow:none}
+.lg{display:inline-block;padding:0 8px;border-radius:4px;margin:0 4px}
+.lg-done{background:var(--ai-done-bg);color:var(--ai-done);box-shadow:inset 0 -2px 0 var(--ai-done)}
+.lg-todo{background:var(--ai-todo-bg);color:var(--ai-todo);box-shadow:inset 0 -2px 0 var(--ai-todo)}
+.c-todo{color:var(--ai-todo)}
+.airun.todo{border-left:4px solid var(--ai-todo)}
+.airun.done{border-left:4px solid var(--ai-done)}
+.ai-empty{background:var(--ai-todo-bg);color:var(--fg);border-radius:10px;padding:8px 10px}
+.infobox.ai{border-left:4px solid var(--ai-done)}
+.dictwrap{margin-top:10px}
+.dictwrap summary{font-size:13px;color:var(--muted);margin-bottom:4px;cursor:pointer}
+#aiPanel{position:fixed;left:10px;right:10px;bottom:calc(var(--tab) + env(safe-area-inset-bottom) + 10px);z-index:45;max-width:740px;margin:0 auto;background:var(--card);border:2px solid var(--acc);border-radius:14px;padding:10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.2)}
+#aiPanel .ap-row{display:flex;gap:10px;align-items:center}
+#aiPanel .ap-row b{flex:1}
+#aiPanel .ap-row button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:4px 12px;cursor:pointer}
+#aiPanel .prog{margin:8px 0 4px}
+#aiPanel .ap-msg{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .infobox.ai{background:color-mix(in srgb,var(--acc2) 70%,var(--bg));margin-bottom:8px}
 .trans{font-family:var(--read-font);font-size:.82em;line-height:1.7;color:var(--muted);border-left:3px solid var(--acc2);padding:2px 0 2px 10px;margin:-.6em 0 1.1em}
 #syncBadge.err{color:var(--warn)}
@@ -241,7 +268,7 @@ function persist() {
   try { localStorage.setItem(DATA_KEY, JSON.stringify(db)); }
   catch (e) { toast('端末の保存容量が不足しています。不要な記事を削除するか、バックアップしてください'); }
 }
-function save() { persist(); scheduleSync(); }
+function save() { persist(); scheduleSync(); if (typeof aiBadge === 'function') aiBadge(); }
 const activeCards = () => Object.values(db.cards).filter(c => !c.deleted);
 const activeArticles = () => Object.values(db.articles).filter(a => !a.deleted).sort((a, b) => b.addedAt - a.addedAt);
 
@@ -370,7 +397,7 @@ function hlSentence(s, cards, artId) {
   for (const r of ranges) {
     if (r.s < pos) continue;
     out += esc(s.slice(pos, r.s));
-    const cls = 'hl' + (r.c.articleId !== artId ? ' other' : '') + (r.c.type === 'sentence' ? ' s' : '');
+    const cls = 'hl' + (r.c.articleId !== artId ? ' other' : '') + (r.c.type === 'sentence' ? ' s' : '') + (aiOn() ? (aiDone(r.c) ? ' ai-done' : ' ai-todo') : '');
     out += `<mark class="${cls}" data-card="${r.c.id}">${esc(s.slice(r.s, r.e))}</mark>`;
     pos = r.e;
   }
@@ -711,6 +738,7 @@ function viewHome() {
   <div class="card"><h3>これからの復習予定</h3>
     <div class="bars">${fc.map(f => `<div><em>${f.n || ''}</em><i style="height:${Math.round(f.n / max * 80)}%"></i>${f.label}</div>`).join('')}</div>
   </div>
+  ${aiRunBox()}
   ${addArticleForm()}
   ${arts.length ? `<div class="card"><h3>最近の記事</h3>${arts.map(articleItem).join('')}</div>` : ''}
   <details class="card"><summary>復習のしくみ（忘却曲線）</summary>
@@ -723,15 +751,18 @@ function viewHome() {
 function articleItem(a) {
   const cs = activeCards().filter(c => c.articleId === a.id);
   const due = cs.filter(c => c.srs.last && c.srs.due <= now()).length;
-  return `<div class="item" data-act="go" data-to="#read/${a.id}">
+  const todo = aiOn() ? cs.filter(c => !aiDone(c)).length : 0, tdone = artTransDone(a);
+  const st = aiOn() ? (todo || !tdone ? 'ai-todo' : 'ai-done') : '';
+  return `<div class="item ${st}" data-act="go" data-to="#read/${a.id}">
     <div class="item-main"><div class="item-title">${esc(a.title)}</div>
-    <div class="item-sub">${esc(a.site)} ・ ${fmtDate(a.addedAt)} ・ カード ${cs.length}${due ? ` ・ <span style="color:var(--warn)">復習 ${due}</span>` : ''}</div></div><span class="muted">›</span></div>`;
+    <div class="item-sub">${esc(a.site)} ・ ${fmtDate(a.addedAt)} ・ カード ${cs.length}${due ? ` ・ <span style="color:var(--warn)">復習 ${due}</span>` : ''}</div>
+    ${aiOn() ? `<div class="item-sub"><span class="aitag ${tdone ? 'done' : 'todo'}">和訳${tdone ? '済' : '未'}</span>${cs.length ? `<span class="aitag ${todo ? 'todo' : 'done'}">AIカード ${cs.length - todo}/${cs.length}</span>` : ''}</div>` : ''}</div><span class="muted">›</span></div>`;
 }
 
 /* ================= 画面: 記事一覧 ================= */
 let libQ = '';
 function viewLibrary() {
-  return `${addArticleForm()}
+  return `${aiRunBox()}${addArticleForm()}
   <div class="card"><input type="search" id="libQ" placeholder="記事を検索" value="${esc(libQ)}"><div id="libList" style="margin-top:6px">${libListHTML()}</div></div>`;
 }
 function libListHTML() {
@@ -786,6 +817,7 @@ function viewReader(id) {
     <button class="btn sm ${local.showTrans ? 'primary' : ''}" data-act="toggleTrans">和訳</button>
     <button class="btn sm" data-act="articleMenu" data-id="${id}">…</button>
   </div>
+  ${aiOn() ? `<div class="small muted" style="margin-bottom:4px">マーカー：<span class="lg lg-done">AI処理済み</span><span class="lg lg-todo">AI未処理</span></div>` : ''}
   <div class="small muted" style="margin-bottom:10px">${local.tapMode === 'word' ? '単語をタップ → 前後に広げれば熟語にもできます' : local.tapMode === 'sentence' ? '文をタップして一文を登録' : '長押し・ドラッグで範囲を選択して登録'}。登録済みはマーカー表示（タップで編集）。</div>
   <div id="reader" class="article tap-${local.tapMode}" style="--fs:${local.fontSize}px" data-id="${id}">${body}</div>
   <div class="card" style="margin-top:20px">
@@ -876,9 +908,11 @@ const ctxHTML = (ctx, st, en) => esc(ctx.slice(0, st)) + '<b>' + esc(ctx.slice(s
 function findDup(text, artId) { const t = text.toLowerCase(); return activeCards().find(c => c.text.toLowerCase() === t && c.articleId === artId) || activeCards().find(c => c.text.toLowerCase() === t); }
 function formFields(v = {}) {
   return `<label>種類</label><select id="fType">${Object.entries(TYPE_JA).map(([k, l]) => `<option value="${k}" ${v.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-  <label>意味（日本語）<span class="muted" id="meanState"></span></label><input type="text" id="fMean" value="${esc(v.meaning)}" placeholder="自動で入ります（手で書き換えもできます）" autocomplete="off">
-  <label>辞書の解説（自動）<button class="btn sm" style="float:right;padding:2px 8px" data-act="relookup">再取得</button></label>
-  <div id="autoBox">${v.info ? infoHTML(v.info) : '<div class="muted small">辞書を検索中…</div>'}</div>
+  <label>意味（日本語）<span class="muted" id="meanState">${v.meanSrc === 'ai' ? '（🤖 AI）' : v.meanSrc === 'user' ? '（自分で入力）' : ''}</span></label><input type="text" id="fMean" value="${esc(v.meaning)}" placeholder="自動で入ります（手で書き換えもできます）" autocomplete="off">
+  ${aiOn() || aiDone(v) ? `<label>🤖 AIの意味・解説 <button class="btn sm ai-btn" style="float:right;padding:2px 8px" data-act="${v.id ? 'aiOne' : 'aiForm'}" ${v.id ? `data-id="${v.id}"` : ''}>${aiDone(v) ? 'AIで作り直す' : 'AIで作成'}</button></label>
+  <div id="aiBox">${aiDone(v) ? aiHTML(v.ai) : `<div class="ai-empty small">まだAIで処理していません。「AIで作成」を押すか、${v.id ? '' : '保存後に'}「すべてAIで処理」で作成されます。</div>`}</div>` : ''}
+  ${aiOn() && aiCfg().dict === false && !v.info ? '<div id="autoBox" style="display:none"></div>' : `<details class="dictwrap" ${aiDone(v) ? '' : 'open'}><summary>📖 辞書の解説${aiDone(v) ? '（参考）' : '（自動）'}<button class="btn sm" style="float:right;padding:2px 8px" data-act="relookup">再取得</button></summary>
+  <div id="autoBox">${v.info ? infoHTML(v.info) : '<div class="muted small">辞書を検索中…</div>'}</div></details>`}
   <label>自分のメモ</label><textarea id="fNote" placeholder="覚え方や気づいたことなど（任意）">${esc(v.note)}</textarea>
   <div class="tools">
     <button class="btn sm" data-act="ext" data-site="weblio">Weblio ↗</button>
@@ -886,7 +920,7 @@ function formFields(v = {}) {
     <button class="btn sm" data-act="ext" data-site="deepl">DeepL ↗</button>
   </div><div id="dictBox" class="dict"></div>`;
 }
-let formText = () => '', formPhon = '', formInfo = null, meanManual = false, lookupSeq = 0;
+let formText = () => '', formPhon = '', formInfo = null, formAI = null, meanManual = false, lookupSeq = 0;
 async function runLookup(force) {
   const text = formText(); if (!text) return;
   const seq = ++lookupSeq;
@@ -899,12 +933,12 @@ async function runLookup(force) {
   if (info && info.phon) formPhon = info.phon;
   $('#autoBox').innerHTML = info ? infoHTML(info) : '<div class="muted small">辞書に接続できませんでした（オフライン？）。「再取得」を押してください。</div>';
   const m = $('#fMean');
-  if (m && info && info.sum && (!meanManual || !m.value.trim())) { m.value = info.sum; $('#meanState').textContent = '（辞書から自動入力）'; }
+  if (m && info && info.sum && !formAI && (!meanManual || !m.value.trim())) { m.value = info.sum; $('#meanState').textContent = '（辞書から仮入力）'; }
 }
 const runLookupSoon = debounce(() => runLookup(), 450);
 function openAddSheet(sel) {
   addSt = { ...sel, typeManual: false };
-  formText = selText; formPhon = ''; formInfo = null; meanManual = false;
+  formText = selText; formPhon = ''; formInfo = null; formAI = null; meanManual = false;
   const text = selText(), dup = findDup(text, sel.articleId);
   openSheet(`<div class="sheet-head"><b>カードに追加</b><button class="icon" data-act="closeSheet">✕</button></div>
     ${dup ? `<div class="notice">「${esc(dup.text)}」は登録済みです。<a href="#" data-act="openCard" data-id="${dup.id}">登録済みカードを開く</a></div>` : ''}
@@ -913,7 +947,7 @@ function openAddSheet(sel) {
     <div id="selCtx" class="ctx">${ctxHTML(sel.ctx, sel.start, sel.end)}</div>
     ${formFields({ type: autoType(text), note: sel.note || '' })}
     <div class="sheet-actions"><button class="btn" data-act="closeSheet">キャンセル</button><button class="btn primary" data-act="saveNew">保存</button></div>`);
-  runLookup();
+  if (!(aiOn() && aiCfg().dict === false)) runLookup();
 }
 function adjustSel(d) {
   const t = addSt.ctx; let { start: st, end: en } = addSt;
@@ -925,26 +959,25 @@ function adjustSel(d) {
   $('#selText').textContent = selText();
   $('#selCtx').innerHTML = ctxHTML(t, st, en);
   if (!addSt.typeManual) $('#fType').value = autoType(selText());
-  runLookupSoon();
+  if (formAI) { formAI = null; const b = $('#aiBox'); if (b) b.innerHTML = '<div class="ai-empty small">選択範囲が変わりました。「AIで作成」を押し直してください。</div>'; }
+  if (!(aiOn() && aiCfg().dict === false)) runLookupSoon();
 }
 function saveNewCard() {
   const text = selText(); if (!text) return;
   const t = now();
   const ctx = cleanText(addSt.ctx);
-  const c = { id: uid(), articleId: addSt.articleId, text, type: $('#fType').value, meaning: $('#fMean').value.trim(), meanSrc: meanManual ? 'user' : 'dict', note: $('#fNote').value.trim(), info: formInfo && formInfo.q.toLowerCase() === text.toLowerCase() ? slimInfo(formInfo) : null, context: ctx, phon: formPhon, createdAt: t, updatedAt: t, srs: newSrs(t), log: [] };
+  const c = { id: uid(), articleId: addSt.articleId, text, type: $('#fType').value, meaning: $('#fMean').value.trim(), meanSrc: meanManual ? 'user' : formAI ? 'ai' : 'dict', note: $('#fNote').value.trim(), info: formInfo && formInfo.q.toLowerCase() === text.toLowerCase() ? slimInfo(formInfo) : null, ai: formAI && formAI.q.toLowerCase() === text.toLowerCase() ? formAI : undefined, context: ctx, phon: formPhon, createdAt: t, updatedAt: t, srs: newSrs(t), log: [] };
   db.cards[c.id] = c; save(); closeSheet(); rerender();
   toast(c.meaning ? `「${trunc(text, 24)}」を追加しました` : `追加しました（意味は後で入力できます）`);
-  if (aiCfg().enabled) setTimeout(() => aiRun(false), 300);
 }
 function openCardSheet(id) {
   const c = db.cards[id]; if (!c) return;
-  formText = () => c.text; formPhon = c.phon || ''; formInfo = c.info || null; meanManual = !!c.meaning; lookupSeq++;
+  formText = () => c.text; formPhon = c.phon || ''; formInfo = c.info || null; formAI = null; meanManual = !!c.meaning; lookupSeq++;
   const r = retention(c), a = db.articles[c.articleId];
   const st = c.context ? findIdx(c.context, c.text) : -1;
-  openSheet(`<div class="sheet-head"><b>カード</b><button class="icon" data-act="closeSheet">✕</button></div>
+  openSheet(`<div class="sheet-head"><b>カード ${aiOn() || c.ai ? (aiDone(c) ? '<span class="aitag done">AI処理済み</span>' : '<span class="aitag todo">AI未処理</span>') : ''}</b><button class="icon" data-act="closeSheet">✕</button></div>
     <div class="sel-box"><div class="sel-text">${esc(c.text)}${c.phon ? ` <span class="small muted" style="font-weight:400">${esc(c.phon)}</span>` : ''}</div><button class="icon" data-act="speakForm">🔊</button></div>
     ${c.context && c.context !== c.text ? `<div class="ctx">${st >= 0 ? ctxHTML(c.context, st, st + c.text.length) : esc(c.context)}</div>` : ''}
-    ${aiCfg().enabled || c.ai ? `<label>AIの訳・解説 <button class="btn sm" style="float:right;padding:2px 8px" data-act="aiOne" data-id="${id}">${c.ai && !c.ai.failed ? 'AIで作り直す' : 'AIで作成'}</button></label>${c.ai && !c.ai.failed ? aiHTML(c.ai) : `<div class="muted small">${aiCfg().enabled ? 'まだありません（PCでLemonadeが起動していると自動で作成されます）' : ''}</div>`}` : ''}
     ${formFields(c)}
     <div class="info">
       <div><b>${c.srs.reps}</b>連続正解</div><div><b>${c.srs.lapses}</b>忘れた回数</div><div><b>${dueLabel(c)}</b>次回</div>
@@ -952,7 +985,7 @@ function openCardSheet(id) {
     </div>
     <div class="sheet-actions"><button class="btn danger" data-act="delCard" data-id="${id}">削除</button><button class="btn" data-act="resetCard" data-id="${id}">学習リセット</button>${a && !a.deleted && currentView !== 'read' ? `<button class="btn" data-act="go" data-to="#read/${a.id}">記事へ</button>` : ''}</div>
     <div class="sheet-actions" style="margin-top:8px"><button class="btn primary" data-act="saveCard" data-id="${id}">保存</button></div>`);
-  if (!c.info) runLookup();
+  if (!c.info && !(aiOn() && aiCfg().dict === false)) runLookup();
 }
 /* ================= 自動辞書（AI不使用：EJDict / Wiktionary / Free Dictionary / Datamuse） ================= */
 const EJD_BASE = 'https://cdn.jsdelivr.net/gh/kujirahand/EJDict@master/src/';
@@ -1227,8 +1260,8 @@ function infoHTML(info, compact = false) {
 }
 
 /* ================= ローカルAI（Lemonade + Gemma）による訳・解説 ================= */
-const AI_VER = 1;
-const aiState = { busy: false, base: '', models: [], lastErr: '', done: 0, timer: null };
+const AI_VER = 2;
+const aiState = { busy: false, stop: false, base: '', models: [], lastErr: '', done: 0 };
 const aiCfg = () => local.ai || (local.ai = { enabled: false, url: 'http://localhost:13305', model: '', auto: true, articles: true });
 async function aiFetch(path, body, ms = 180000) {
   const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
@@ -1282,21 +1315,24 @@ async function aiChat(system, user, maxTokens = 1000) {
 }
 const AI_SYS = 'あなたは日本人の大学生に英語を教える経験豊富な英語講師です。英語ニュース記事を読んでいる学習者のために、正確で簡潔な日本語の訳と解説を作ります。推測で事実を作らず、自然な日本語で書きます。出力は指定されたJSONオブジェクトだけにしてください（前置きやコードブロックは不要）。';
 async function aiCardInfo(c) {
-  const isSent = c.type === 'sentence';
-  const dictHint = c.info && c.info.ja && c.info.ja.length ? `\n参考（英和辞書の語義）：${c.info.ja.slice(0, 6).map(s => (s.pos ? `[${s.pos}]` : '') + s.text).join(' / ')}` : '';
+  const isSent = c.type === 'sentence' || String(c.text).trim().split(/\s+/).length > 6;
   const user = isSent
-    ? `次の英文を学習者向けに訳・解説してください。\n英文：${c.text}\n\n次のJSON形式で答えてください：\n{"meaning":"自然な日本語訳","explanation":"文の構造・文法のポイント（日本語で2〜3文）","phrases":[{"en":"文中の重要語句","ja":"文脈での意味"}],"usage":"","synonyms":[],"antonyms":[],"examples":[]}\nphrasesは重要な語句を最大5つ。`
-    : `記事の一文の中の「${c.text}」について、文脈に合った意味と解説を作ってください。\n文脈：${c.context || c.text}${dictHint}\n\n次のJSON形式で答えてください：\n{"meaning":"この文脈での意味（日本語、20字以内）","translation":"文脈の一文全体の自然な日本語訳","explanation":"この文脈でのニュアンスや意味の解説（日本語で2〜3文）","usage":"使い方・語法・よく一緒に使う語（日本語で1〜2文、英語の型を含めてよい）","synonyms":[{"word":"類義語","note":"違い（日本語で短く）"}],"antonyms":["対義語"],"examples":[{"en":"自然な英語の例文","ja":"その和訳"}]}\nsynonymsは最大4つ、antonymsは無ければ空配列、examplesは2つ。`;
-  const { text, model } = await aiChat(AI_SYS, user, isSent ? 900 : 1000);
+    ? `次の英文を学習者向けに訳・解説してください。\n英文：${c.text}\n\n次のJSON形式で答えてください：\n{"meaning":"自然な日本語訳","explanation":"文の構造・文法のポイント（日本語で2〜3文）","phrases":[{"en":"文中の重要な語句","ja":"この文での意味"}],"usage":"この文から学べる表現の使い方（日本語で1〜2文）","examples":[{"en":"重要語句を使った別の例文","ja":"その和訳"}]}\nphrasesは重要な語句を最大6つ、examplesは1〜2つ。`
+    : `英語ニュース記事の一文に出てきた「${c.text}」について、英和辞典と英英辞典を兼ねた学習用の項目を作ってください。\n文脈：${c.context || c.text}\n\n次のJSON形式で答えてください：\n{"lemma":"辞書形（例：ruled out → rule out、shattered → shatter）","meaning":"この文脈での意味（日本語、20字以内）","senses":[{"pos":"品詞（日本語。例：他動詞・名詞・句動詞）","ja":"一般的な意味（日本語）"}],"en_def":"やさしい英語での定義（1文）","translation":"文脈の一文全体の自然な日本語訳","explanation":"この文脈でのニュアンス・意味の解説（日本語で2〜3文）","usage":"使い方・語法（日本語で1〜2文。英語の型を含めてよい）","collocations":["よく一緒に使う語句"],"synonyms":[{"word":"類義語","note":"違い（日本語で短く）"}],"antonyms":["対義語"],"examples":[{"en":"自然な英語の例文","ja":"その和訳"}]}\nsensesは代表的な意味を2〜4つ、collocationsは最大4つ、synonymsは最大4つ、antonymsは無ければ空配列、examplesは2つ。`;
+  const { text, model } = await aiChat(AI_SYS, user, isSent ? 1000 : 1300);
   const j = extractJSON(text);
   const s = v => cleanText(typeof v === 'string' ? v : '');
+  const arr = v => Array.isArray(v) ? v : [];
   const out = {
-    v: AI_VER, model, at: now(),
-    meaning: s(j.meaning).slice(0, 120), translation: s(j.translation).slice(0, 400), explanation: s(j.explanation).slice(0, 600), usage: s(j.usage).slice(0, 400),
-    synonyms: (Array.isArray(j.synonyms) ? j.synonyms : []).slice(0, 5).map(x => typeof x === 'string' ? { word: s(x), note: '' } : { word: s(x.word), note: s(x.note).slice(0, 80) }).filter(x => x.word),
-    antonyms: (Array.isArray(j.antonyms) ? j.antonyms : []).slice(0, 4).map(x => s(typeof x === 'string' ? x : x.word)).filter(Boolean),
-    examples: (Array.isArray(j.examples) ? j.examples : []).slice(0, 2).map(x => ({ en: s(x.en).slice(0, 200), ja: s(x.ja).slice(0, 200) })).filter(x => x.en),
-    phrases: (Array.isArray(j.phrases) ? j.phrases : []).slice(0, 5).map(x => ({ en: s(x.en), ja: s(x.ja) })).filter(x => x.en),
+    v: AI_VER, model, at: now(), sent: isSent,
+    lemma: s(j.lemma).slice(0, 60), meaning: s(j.meaning).slice(0, 160),
+    senses: arr(j.senses).slice(0, 5).map(x => typeof x === 'string' ? { pos: '', ja: s(x) } : { pos: s(x.pos).slice(0, 12), ja: s(x.ja || x.meaning).slice(0, 120) }).filter(x => x.ja),
+    en_def: s(j.en_def).slice(0, 240), translation: s(j.translation).slice(0, 400), explanation: s(j.explanation).slice(0, 600), usage: s(j.usage).slice(0, 400),
+    collocations: arr(j.collocations).slice(0, 5).map(s).filter(Boolean),
+    synonyms: arr(j.synonyms).slice(0, 5).map(x => typeof x === 'string' ? { word: s(x), note: '' } : { word: s(x.word), note: s(x.note).slice(0, 80) }).filter(x => x.word),
+    antonyms: arr(j.antonyms).slice(0, 4).map(x => s(typeof x === 'string' ? x : x.word)).filter(Boolean),
+    examples: arr(j.examples).slice(0, 2).map(x => ({ en: s(x.en).slice(0, 200), ja: s(x.ja).slice(0, 200) })).filter(x => x.en),
+    phrases: arr(j.phrases).slice(0, 6).map(x => ({ en: s(x.en), ja: s(x.ja) })).filter(x => x.en),
   };
   if (!out.meaning && !out.explanation) throw new Error('AIの出力が空でした');
   return out;
@@ -1306,105 +1342,118 @@ async function aiTranslateBlock(text) {
   return cleanText(extractJSON(out).ja || '');
 }
 function aiHTML(ai, compact = false) {
-  if (!ai) return '';
+  if (!ai || ai.failed) return '';
   let h = '';
+  if (ai.lemma && ai.lemma.toLowerCase() !== String(ai.q || '').toLowerCase()) h += `<div class="ib-note">辞書形：<b>${esc(ai.lemma)}</b></div>`;
+  if (ai.senses && ai.senses.length) h += `<div class="ib-h">意味</div><ol class="ib-list">` + ai.senses.slice(0, compact ? 3 : 5).map(x => `<li>${x.pos ? `<span class="ib-pos">${esc(x.pos)}</span>` : ''}${esc(x.ja)}</li>`).join('') + '</ol>';
+  if (ai.en_def) h += `<div class="ib-h">英英</div><div>${esc(ai.en_def)}</div>`;
   if (ai.translation) h += `<div class="ib-h">文の訳</div><div>${esc(ai.translation)}</div>`;
   if (ai.explanation) h += `<div class="ib-h">解説</div><div>${esc(ai.explanation)}</div>`;
   if (ai.phrases && ai.phrases.length) h += `<div class="ib-h">重要語句</div>` + ai.phrases.map(p => `<div class="ib-w"><b>${esc(p.en)}</b> ${esc(p.ja)}</div>`).join('');
   if (ai.usage && !compact) h += `<div class="ib-h">使い方</div><div>${esc(ai.usage)}</div>`;
+  if (ai.collocations && ai.collocations.length && !compact) h += `<div class="ib-row"><span class="ib-h2">よく使う形</span>${ai.collocations.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>`;
   if (ai.synonyms && ai.synonyms.length) h += `<div class="ib-h">類義語との違い</div>` + ai.synonyms.slice(0, compact ? 2 : 5).map(x => `<div class="ib-w"><b>${esc(x.word)}</b>${x.note ? `：${esc(x.note)}` : ''}</div>`).join('');
   if (ai.antonyms && ai.antonyms.length) h += `<div class="ib-row"><span class="ib-h2">対義語</span>${ai.antonyms.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>`;
   if (ai.examples && ai.examples.length) h += `<div class="ib-h">例文</div>` + ai.examples.slice(0, compact ? 1 : 2).map(e => `<div class="ib-ex">${esc(e.en)}${e.ja ? `<br><span class="muted">${esc(e.ja)}</span>` : ''}</div>`).join('');
-  if (!compact) h += `<div class="ib-src">AI（${esc(ai.model || 'ローカルAI')}）による生成・${fmtDate(ai.at)}　※誤りを含むことがあります</div>`;
+  if (!compact) h += `<div class="ib-src">🤖 AI（${esc(ai.model || 'ローカルAI')}）による生成・${fmtDate(ai.at)}　※誤りを含むことがあります</div>`;
   return `<div class="infobox ai">${h}</div>`;
 }
-// ---- 処理キュー ----
-const aiPendingCards = () => activeCards().filter(c => !c.ai || c.ai.v < AI_VER || c.aiRedo);
-const aiPendingArticles = () => aiCfg().articles ? activeArticles().filter(a => (a.blocks || []).some((b, i) => b.t !== 'g' && !(a.trans && a.trans[i]))) : [];
+// ---- AI 処理済みかどうか ----
+const aiDone = c => !!(c && c.ai && !c.ai.failed && c.ai.v >= AI_VER);
+const artTransDone = a => (a.blocks || []).every((b, i) => b.t === 'g' || (a.trans && a.trans[i]));
+const aiPendingCards = () => activeCards().filter(c => !aiDone(c) || c.aiRedo);
+const aiPendingArticles = () => aiCfg().articles ? activeArticles().filter(a => !artTransDone(a)) : [];
+const aiOn = () => aiCfg().enabled;
 function aiBadge() {
   const b = $('#aiBadge'); if (!b) return;
-  const cfg = aiCfg();
-  if (!cfg.enabled) { b.textContent = ''; return; }
-  b.textContent = aiState.busy ? '🤖 AI処理中' : aiState.lastErr ? '🤖 未接続' : '';
-  b.classList.toggle('err', !!aiState.lastErr && !aiState.busy);
+  if (!aiOn()) { b.textContent = ''; return; }
+  const n = aiPendingCards().length + aiPendingArticles().length;
+  b.textContent = aiState.busy ? '🤖 処理中' : n ? `🤖 未処理 ${n}` : '🤖 ✓';
+  b.classList.toggle('err', !aiState.busy && !!n);
 }
-async function aiRun(manual = false, onlyId = null) {
-  const cfg = aiCfg();
-  if (!cfg.enabled && !manual) return;
-  if (aiState.busy) { if (manual) toast('AIは処理中です'); return; }
-  aiState.busy = true; aiBadge();
-  let n = 0;
+function applyAI(c, ai) {
+  ai.q = c.text;
+  c.ai = ai; delete c.aiRedo; delete c.aiFail;
+  if (c.meanSrc !== 'user' && ai.meaning) { c.meaning = ai.meaning; c.meanSrc = 'ai'; }
+  c.updatedAt = now();
+}
+// ---- 一括処理（ボタン1回ですべて） ----
+function aiPanel(show) {
+  let p = $('#aiPanel');
+  if (!show) { if (p) p.remove(); return; }
+  if (!p) { p = document.createElement('div'); p.id = 'aiPanel'; p.innerHTML = '<div class="ap-row"><b>🤖 AI処理中</b><span class="ap-count"></span><button data-act="aiStop">停止</button></div><div class="prog"><i></i></div><div class="ap-msg small"></div>'; document.body.appendChild(p); }
+  return p;
+}
+function aiProgress(done, total, msg) {
+  const p = aiPanel(true); $('.ap-count', p).textContent = `${done} / ${total}`; $('.prog i', p).style.width = (total ? Math.round(done / total * 100) : 0) + '%'; $('.ap-msg', p).textContent = msg;
+  setStatus(msg);
+}
+async function aiRunAll(onlyId = null) {
+  if (aiState.busy) { toast('AIは処理中です'); return; }
+  aiState.busy = true; aiState.stop = false; aiBadge();
+  let nCard = 0, nPara = 0, fails = 0;
   try {
+    aiProgress(0, 0, 'Lemonade に接続しています…');
     await aiConnect();
     const cards = onlyId ? [db.cards[onlyId]].filter(Boolean) : aiPendingCards();
+    const arts = onlyId ? [] : aiPendingArticles();
+    const paras = []; for (const a of arts) a.blocks.forEach((b, i) => { if (b.t !== 'g' && !(a.trans && a.trans[i])) paras.push([a, i]); });
+    const total = cards.length + paras.length; let done = 0;
+    if (!total) { toast('AIで処理するものはありません（すべて処理済み）'); return; }
     for (const c of cards) {
-      if (!aiCfg().enabled && !manual) break;
-      setStatus(`AI：カード「${trunc(c.text, 16)}」を処理中…（残り ${cards.length - n}）`);
+      if (aiState.stop) break;
+      aiProgress(done, total, `カード「${trunc(c.text, 18)}」の意味・解説を作成中…${done === 0 ? '（初回はモデルの読み込みに時間がかかります）' : ''}`);
       try {
         const ai = await aiCardInfo(c);
-        const cur = db.cards[c.id]; if (!cur || cur.deleted) continue;
-        cur.ai = ai; delete cur.aiRedo;
-        if (cur.meanSrc !== 'user' && ai.meaning) { cur.meaning = ai.meaning; cur.meanSrc = 'ai'; }
-        cur.updatedAt = now(); persist(); n++;
-        if ($('#sheet').classList.contains('hidden') && !(session && !session.finished) && currentView !== 'settings') rerender();
-      } catch (e) { console.warn('AI card failed', c.text, e); if (e.status || /fetch|abort/i.test(e.message)) throw e; c.aiFail = (c.aiFail || 0) + 1; if (c.aiFail >= 2) { c.ai = { v: AI_VER, failed: true, at: now() }; persist(); } }
-    }
-    if (!onlyId) for (const a of aiPendingArticles()) {
-      a.trans = a.trans || {};
-      for (let i = 0; i < a.blocks.length; i++) {
-        const b = a.blocks[i]; if (b.t === 'g' || a.trans[i]) continue;
-        setStatus(`AI：記事「${trunc(a.title, 16)}」を和訳中…（${i + 1}/${a.blocks.length}）`);
-        const ja = await aiTranslateBlock(b.x); if (ja) { a.trans[i] = ja; a.updatedAt = now(); persist(); }
-        if (currentView === 'read' && currentParam === a.id && local.showTrans) { const el = $(`#tr-${i}`); if (el) el.textContent = ja; }
+        const cur = db.cards[c.id]; if (cur && !cur.deleted) { applyAI(cur, ai); persist(); nCard++; }
+      } catch (e) {
+        console.warn('AI card failed', c.text, e);
+        if (e.status || /fetch|abort|network/i.test(e.message)) throw e;
+        fails++; c.aiFail = (c.aiFail || 0) + 1;
       }
+      done++; refreshAIViews();
+    }
+    for (const [a, i] of paras) {
+      if (aiState.stop) break;
+      aiProgress(done, total, `記事「${trunc(a.title, 16)}」の第${i + 1}段落を和訳中…`);
+      const ja = await aiTranslateBlock(a.blocks[i].x);
+      if (ja) { a.trans = a.trans || {}; a.trans[i] = ja; a.updatedAt = now(); persist(); nPara++; const el = $(`#tr-${i}`); if (el && currentParam === a.id) { el.textContent = ja; el.classList.remove('muted'); } }
+      done++;
     }
     aiState.lastErr = '';
-    if (n) { save(); if (manual) toast(`AI解説を ${n} 件作成しました`); }
-    else if (manual && !onlyId) toast('AIで処理するものはありません');
+    save();
+    toast(`${aiState.stop ? '停止しました。' : '完了しました。'}カード ${nCard} 枚・和訳 ${nPara} 段落${fails ? `（失敗 ${fails} 件：もう一度押すと再挑戦します）` : ''}`, 4500);
   } catch (e) {
     console.warn(e); aiState.lastErr = aiState.lastErr || (e.message === 'origin' ? 'origin' : 'offline');
-    if (manual) toast(aiState.lastErr === 'origin' ? 'Lemonade の allowed_origins 設定が必要です（設定画面を参照）' : 'ローカルAIに接続できませんでした', 4000);
+    if (nCard || nPara) save();
+    toast(aiState.lastErr === 'origin' ? 'Lemonade の allowed_origins 設定が必要です（設定画面）' : 'ローカルAIに接続できませんでした（PCで Lemonade を起動してください）', 5000);
+    if (currentView === 'settings') { const r = $('#aiTestRes'); if (r) r.innerHTML = `<span style="color:var(--warn)">${aiErrorHelp(aiState.lastErr)}</span>`; }
   } finally {
-    aiState.busy = false; setStatus(''); aiBadge();
-    if (n && currentView === 'settings') rerender();
+    aiState.busy = false; aiPanel(false); setStatus(''); aiBadge();
+    if ($('#sheet').classList.contains('hidden') && !(session && !session.finished)) rerender();
   }
 }
-async function aiTranslateArticle(id) {
-  if (aiState.busy) { toast('AIが別の処理中です。終わり次第、自動で和訳されます'); return; }
-  const a = db.articles[id]; if (!a) return;
-  aiState.busy = true; aiBadge();
-  try {
-    await aiConnect(); a.trans = a.trans || {};
-    for (let i = 0; i < a.blocks.length; i++) {
-      const b = a.blocks[i]; if (b.t === 'g' || a.trans[i]) continue;
-      const el = $(`#tr-${i}`); if (el && currentParam === id) el.textContent = '和訳中…';
-      const ja = await aiTranslateBlock(b.x);
-      if (ja) { a.trans[i] = ja; a.updatedAt = now(); persist(); }
-      const el2 = $(`#tr-${i}`); if (el2 && currentParam === id) { el2.textContent = ja; el2.classList.remove('muted'); }
-    }
-    save(); toast('和訳が完成しました');
-  } catch (e) { toast(aiState.lastErr === 'origin' || e.message === 'origin' ? 'Lemonade の allowed_origins 設定が必要です（設定画面）' : 'ローカルAIに接続できませんでした（PCでLemonadeを起動してください）', 4000); }
-  finally { aiState.busy = false; aiBadge(); }
-}
+const refreshAIViews = debounce(() => { aiBadge(); if ($('#sheet').classList.contains('hidden') && !(session && !session.finished) && currentView !== 'settings') rerender(); }, 400);
 function setStatus(t) { const s = $('#aiStatus'); if (s) s.textContent = t; }
-function aiSchedule() {
-  clearInterval(aiState.timer);
-  const cfg = aiCfg();
-  if (cfg.enabled && cfg.auto) { aiState.timer = setInterval(() => aiRun(false), 60000); setTimeout(() => aiRun(false), 3000); }
-  aiBadge();
+function aiRunBox() {
+  if (!aiOn()) return '';
+  const nc = aiPendingCards().length, na = aiPendingArticles().length;
+  return `<div class="card airun ${nc + na ? 'todo' : 'done'}"><div class="row" style="align-items:center"><div style="flex:1 1 60%"><b>🤖 AI処理</b><div class="small muted">${nc + na ? `未処理：カード <b class="c-todo">${nc}</b> 枚・和訳待ちの記事 <b class="c-todo">${na}</b> 件` : 'すべて処理済みです'}</div></div>
+    <button class="btn primary" style="flex:0 0 auto" data-act="aiRunNow" ${nc + na ? '' : 'disabled'}>すべてAIで処理</button></div>
+    <div class="small muted" style="margin-top:6px">凡例：<span class="lg lg-done">AI処理済み</span><span class="lg lg-todo">未処理</span></div></div>`;
 }
 
 /* ================= 画面: カード一覧 ================= */
 const cf = { q: '', art: '', f: 'all', sort: 'new' };
 function viewCards() {
   const arts = activeArticles();
-  return `<div class="card">
+  return `${aiRunBox()}<div class="card">
     <input type="search" id="cq" placeholder="検索（英語・意味・メモ）" value="${esc(cf.q)}">
     <div class="row" style="margin-top:8px">
       <select id="cArt"><option value="">すべての記事</option>${arts.map(a => `<option value="${a.id}" ${cf.art === a.id ? 'selected' : ''}>${esc(trunc(a.title, 36))}</option>`).join('')}</select>
     </div>
     <div class="row" style="margin-top:8px">
-      <select id="cF">${[['all', 'すべて'], ['due', '復習期限'], ['new', '未学習'], ['weak', '苦手（2回以上忘れた）'], ['nomean', '意味未入力'], ['word', '単語'], ['phrase', '熟語'], ['sentence', '文']].map(([v, l]) => `<option value="${v}" ${cf.f === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="cF">${[['all', 'すべて'], ...(aiOn() ? [['aitodo', '🤖 AI未処理'], ['aidone', '🤖 AI処理済み']] : []), ['due', '復習期限'], ['new', '未学習'], ['weak', '苦手（2回以上忘れた）'], ['nomean', '意味未入力'], ['word', '単語'], ['phrase', '熟語'], ['sentence', '文']].map(([v, l]) => `<option value="${v}" ${cf.f === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <select id="cS">${[['new', '新しい順'], ['due', '期限が近い順'], ['ret', '記憶率が低い順'], ['az', 'A→Z']].map(([v, l]) => `<option value="${v}" ${cf.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     </div></div>
   <div class="card" id="cardList">${cardListHTML()}</div>`;
@@ -1419,6 +1468,8 @@ function filteredCards() {
       case 'new': return !c.srs.last;
       case 'weak': return c.srs.lapses >= 2;
       case 'nomean': return !c.meaning;
+      case 'aitodo': return !aiDone(c);
+      case 'aidone': return aiDone(c);
       case 'word': case 'phrase': case 'sentence': return c.type === cf.f;
     }
     return true;
@@ -1428,8 +1479,9 @@ function filteredCards() {
 }
 function cardItem(c) {
   const r = retention(c);
-  return `<div class="item" data-act="openCard" data-id="${c.id}">
-    <div class="item-main"><div class="item-title">${esc(trunc(c.text, 60))}<span class="badge">${TYPE_JA[c.type]}</span>${c.srs.lapses >= 2 ? '<span class="badge warn">苦手</span>' : ''}</div>
+  const st = aiOn() ? (aiDone(c) ? 'ai-done' : 'ai-todo') : '';
+  return `<div class="item ${st}" data-act="openCard" data-id="${c.id}">
+    <div class="item-main"><div class="item-title">${esc(trunc(c.text, 60))}<span class="badge">${TYPE_JA[c.type]}</span>${st ? `<span class="aitag ${aiDone(c) ? 'done' : 'todo'}">${aiDone(c) ? 'AI済' : 'AI未'}</span>` : ''}${c.srs.lapses >= 2 ? '<span class="badge warn">苦手</span>' : ''}</div>
     <div class="item-sub">${c.meaning ? esc(c.meaning) : '<span style="color:var(--warn)">（意味未入力）</span>'}</div></div>
     <div class="ret"><div class="retbar"><i style="width:${r == null ? 0 : Math.round(r * 100)}%"></i></div><small>${r == null ? '' : Math.round(r * 100) + '% ・ '}${dueLabel(c)}</small></div></div>`;
 }
@@ -1530,7 +1582,7 @@ function viewSession() {
       <div class="a-text">${esc(c.text)} <button class="icon" data-act="speakCur">🔊</button>${c.phon ? `<span class="small muted" style="font-weight:400"> ${esc(c.phon)}</span>` : ''}</div>
       <div class="a-mean">${c.meaning ? esc(c.meaning) : '<span class="muted">（意味未入力）</span>'}</div>
       ${typed}${c.note ? `<div class="a-note">📝 ${esc(c.note)}</div>` : ''}
-      ${c.ai && !c.ai.failed ? `<details class="a-info" ${local.showInfo ? 'open' : ''}><summary>AIの解説</summary>${aiHTML(c.ai, true)}</details>` : ''}
+      ${c.ai && !c.ai.failed ? `<details class="a-info" ${local.showInfo ? 'open' : ''}><summary>🤖 AIの解説</summary>${aiHTML(c.ai, true)}</details>` : ''}
       ${c.info ? `<details class="a-info" ${local.showInfo && !(c.ai && !c.ai.failed) ? 'open' : ''}><summary>辞書の解説</summary>${infoHTML(c.info, true)}</details>` : ''}
       ${k !== 'cloze' && c.context && c.context !== c.text && c.type !== 'sentence' && k !== 'en2ja' ? `<div class="q-ctx">${ci >= 0 ? ctxHTML(c.context, ci, ci + c.text.length) : esc(c.context)}</div>` : ''}
       <div class="small" style="margin-top:10px"><a href="#" data-act="openCard" data-id="${c.id}">カードを編集</a>${db.articles[c.articleId] && !db.articles[c.articleId].deleted ? ` ・ <a href="#read/${c.articleId}">記事を開く</a>` : ''}</div></div>`;
@@ -1671,14 +1723,14 @@ function viewSettings() {
     <label class="chk"><input type="checkbox" id="sOther" ${local.showOther ? 'checked' : ''}> 他の記事で登録した語も記事内に点線で表示する</label>
   </div>
   <div class="card"><h3>ローカルAI（Lemonade）で訳・解説を作る</h3>
-    <p class="small muted">PCで動かしている Lemonade（Gemma など）に接続し、カードの「文脈に合った意味・文の訳・解説・使い方・類義語との違い・例文」と記事の和訳を自動で作ります。データは外部に送られません。スマホからは接続できないため、<b>PCでこのアプリを開いている間</b>に処理し、結果は同期でスマホにも届きます。</p>
+    <p class="small muted">PCで動かしている Lemonade（Gemma など）に接続し、カードの意味・品詞別の語義・英英定義・文の訳・解説・使い方・類義語との違い・対義語・例文と、記事の和訳をAIで作ります。「すべてAIで処理」を1回押すと、未処理のものをまとめて処理します。データは外部に送られません。スマホからは接続できないため、<b>PCで</b>実行してください（結果は同期でスマホにも届きます）。</p>
     <label class="chk"><input type="checkbox" id="aiOn" ${aiCfg().enabled ? 'checked' : ''}> この端末でローカルAIを使う</label>
     <label>Lemonade のURL</label><input type="text" id="aiUrl" value="${esc(aiCfg().url)}" placeholder="http://localhost:13305">
     <div class="row" style="margin-top:8px"><button class="btn" data-act="aiTest">接続テスト</button><button class="btn" data-act="aiTry">試しに解説を作る</button></div>
     <label>モデル</label><select id="aiModel">${aiState.models.length ? aiState.models.map(m => `<option value="${esc(m)}" ${m === pickModel(aiState.models) ? 'selected' : ''}>${esc(m)}</option>`).join('') : `<option value="${esc(aiCfg().model)}">${esc(aiCfg().model || '（接続テストで一覧を取得）')}</option>`}</select>
-    <label class="chk"><input type="checkbox" id="aiAuto" ${aiCfg().auto ? 'checked' : ''}> 1分ごとに自動で未処理のカードを処理する</label>
-    <label class="chk"><input type="checkbox" id="aiArt" ${aiCfg().articles ? 'checked' : ''}> 記事の和訳も自動で作る</label>
-    <div class="row" style="margin-top:8px"><button class="btn primary" data-act="aiRunNow">今すぐ処理（未処理 ${aiPendingCards().length} 枚）</button></div>
+    <label class="chk"><input type="checkbox" id="aiArt" ${aiCfg().articles ? 'checked' : ''}> 「すべてAIで処理」で記事の和訳も作る</label>
+    <label class="chk"><input type="checkbox" id="aiDict" ${aiCfg().dict !== false ? 'checked' : ''}> AI処理の前に、辞書で意味を仮入力する（すぐに表示されます）</label>
+    <div class="row" style="margin-top:8px"><button class="btn primary" data-act="aiRunNow">🤖 すべてAIで処理（カード ${aiPendingCards().length} 枚・記事 ${aiPendingArticles().length} 件）</button></div>
     <div id="aiStatus" class="small muted" style="margin-top:6px"></div>
     <div id="aiTestRes" class="small" style="margin-top:8px"></div>
     <details style="margin-top:10px"><summary class="small">最初の設定（PCで1回だけ）</summary><ol class="small">
@@ -1863,7 +1915,7 @@ const ACT = {
     const c = db.cards[el.dataset.id]; if (!c) return;
     el.disabled = true; el.textContent = 'AIが作成中…';
     c.aiRedo = true; if ($('#fMean') && $('#fMean').value.trim() !== (c.meaning || '')) { c.meaning = $('#fMean').value.trim(); c.meanSrc = 'user'; }
-    await aiRun(true, c.id);
+    await aiRunAll(c.id);
     if (!$('#sheet').classList.contains('hidden')) openCardSheet(c.id);
   },
   async aiTest() {
@@ -1884,7 +1936,24 @@ const ACT = {
       st.innerHTML = `✓ ${((now() - t0) / 1000).toFixed(1)}秒で応答しました${aiHTML(ai)}`;
     } catch (e) { st.innerHTML = `<span style="color:var(--warn)">失敗：${esc(e.message === 'origin' ? '' : e.message)}<br>${aiErrorHelp(aiState.lastErr || (e.message === 'origin' ? 'origin' : 'offline'))}</span>`; }
   },
-  aiRunNow: () => aiRun(true),
+  aiRunNow: () => aiRunAll(),
+  async aiForm(el) {
+    const text = formText(); if (!text) return;
+    if (aiState.busy) { toast('AIが別の処理中です'); return; }
+    el.disabled = true; el.textContent = 'AIが作成中…';
+    const box = $('#aiBox'); if (box) box.innerHTML = '<div class="ai-empty small">🤖 AIが意味と解説を作成しています…（初回はモデルの読み込みに数十秒かかります）</div>';
+    aiState.busy = true; aiBadge();
+    try {
+      const ai = await aiCardInfo({ text, type: $('#fType').value, context: addSt ? cleanText(addSt.ctx) : text });
+      ai.q = text;
+      if (formText() !== text || !$('#aiBox')) return;
+      formAI = ai; $('#aiBox').innerHTML = aiHTML(ai);
+      const m = $('#fMean'); if (m && ai.meaning && (!meanManual || !m.value.trim())) { m.value = ai.meaning; meanManual = false; $('#meanState').textContent = '（🤖 AI）'; }
+      const d = $('.dictwrap'); if (d) d.open = false;
+    } catch (e) { const b = $('#aiBox'); if (b) b.innerHTML = `<div class="small" style="color:var(--warn)">${aiErrorHelp(e.message === 'origin' ? 'origin' : aiState.lastErr || 'offline')}</div>`; }
+    finally { aiState.busy = false; aiBadge(); if (el.isConnected) { el.disabled = false; el.textContent = 'AIで作り直す'; } }
+  },
+  aiStop: () => { aiState.stop = true; toast('今の項目が終わったら停止します'); },
   toggleTrans() {
     local.showTrans = !local.showTrans; saveLocal(); rerender();
     const a = db.articles[currentParam];
@@ -1954,8 +2023,8 @@ document.addEventListener('change', e => {
   if (id === 'fType' && addSt) addSt.typeManual = true;
   if (id === 'sNew' || id === 'sMax') { db.prefs.newPerDay = Math.max(0, +$('#sNew').value || 0); db.prefs.maxReviews = Math.max(1, +$('#sMax').value || 200); db.prefs.updatedAt = now(); save(); toast('保存しました'); }
   if (id === 'sOther') { local.showOther = e.target.checked; saveLocal(); }
-  if (id === 'aiOn') { aiCfg().enabled = e.target.checked; saveLocal(); aiSchedule(); if (e.target.checked) aiRun(false); }
-  if (id === 'aiAuto') { aiCfg().auto = e.target.checked; saveLocal(); aiSchedule(); }
+  if (id === 'aiOn') { aiCfg().enabled = e.target.checked; saveLocal(); aiBadge(); rerender(); }
+  if (id === 'aiDict') { aiCfg().dict = e.target.checked; saveLocal(); }
   if (id === 'aiArt') { aiCfg().articles = e.target.checked; saveLocal(); }
   if (id === 'aiModel') { aiCfg().model = e.target.value; saveLocal(); }
   if (id === 'aiUrl') { aiCfg().url = e.target.value.trim(); aiState.base = ''; saveLocal(); }
@@ -1978,7 +2047,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id
 /* ================= 起動 ================= */
 document.body.classList.toggle('serif', local.font === 'serif');
 route();
-aiSchedule();
+aiBadge();
 if (local.token) syncNow();
 </script>
 </body>
